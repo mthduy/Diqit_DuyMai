@@ -6,7 +6,7 @@ import {
   refreshToken,
 } from '../controllers/authController.js';
 import { z } from 'zod';
-import { validateBody } from '../middlewares/validateBody.js';
+import { validateBody } from '../validations/validateBody.js';
 
 const router = express.Router();
 

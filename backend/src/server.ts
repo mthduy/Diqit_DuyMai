@@ -25,6 +25,7 @@ app.use(
   })
 );
 
+
 app.use('/api/auth', authRoutes);
 
 app.use(protectedRoute);
@@ -45,4 +46,4 @@ connectDB().then(() => {
 });
 
 // global Mongo/Mongoose error handler (should be last middleware)
-app.use(mongoErrorHandler as any);
+app.use(mongoErrorHandler);

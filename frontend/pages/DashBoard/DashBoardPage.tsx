@@ -7,10 +7,12 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import useBoardStore from '@/stores/useBoardStore';
 import type { Board } from '@/types/board';
 import { useEffect, useState } from "react";
+import { useParams } from 'react-router-dom';
 import type { Workspace } from '@/types/workspace';
 import api from '@/lib/axios';
 import { Search, Plus, Sparkles, Edit2, Trash2, Star, Clock, Users, Layout } from "lucide-react";
 import { useRef } from 'react';
+import { toast } from "sonner";
 
 // small helper to format relative time in Vietnamese
 function timeAgo(dateStr?: string) {
@@ -48,12 +50,18 @@ const DashBoardPage = () => {
   const [editWorkspaceName, setEditWorkspaceName] = useState('');
   const editingWorkspaceRef = useRef(false);
   const [searchText, setSearchText] = useState('');
+  
+  // Delete confirmation modals
+  const [showDeleteBoardConfirm, setShowDeleteBoardConfirm] = useState(false);
+  const [deletingBoardId, setDeletingBoardId] = useState<string | null>(null);
+  const [showDeleteWorkspaceConfirm, setShowDeleteWorkspaceConfirm] = useState(false);
+  const [deletingWorkspace, setDeletingWorkspace] = useState<Workspace | null>(null);
 
   const onCreateWorkspace = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (creatingWorkspaceRef.current) return;
     if (!newWorkspaceName.trim() || newWorkspaceName.trim().length < 2) {
-      alert('Tên không gian phải có ít nhất 2 ký tự');
+      toast.error('Tên không gian phải có ít nhất 2 ký tự');
       return;
     }
     try {
@@ -62,13 +70,16 @@ const DashBoardPage = () => {
       const ws = res.data.workspace as Workspace | undefined;
       if (ws && ws._id) {
         setWorkspaces((s) => [...s, ws]);
+        // navigate to the newly created workspace so the route param
+        // and the route-based selection logic stay in sync
+        navigate(`/workspace/${ws._id}`);
         setSelectedWorkspaceId(ws._id);
       }
       setNewWorkspaceName('');
       setShowCreateWorkspace(false);
     } catch (err) {
       console.error('create workspace error', err);
-      alert('Tạo không gian thất bại');
+      toast.error('Tạo không gian thất bại');
     } finally {
       creatingWorkspaceRef.current = false;
     }
@@ -79,25 +90,43 @@ const DashBoardPage = () => {
   const fetchBoards = useBoardStore((s) => s.fetchBoards);
   const addBoard = useBoardStore((s) => s.addBoard);
 
+  const params = useParams();
+  const routeWorkspaceId = params.id;
+
   useEffect(() => {
     if (!user) return;
     (async () => {
       try {
         const res = await api.get('/workspaces');
         const list = (res.data.workspaces || []) as Workspace[];
-        if (list.length) {
-          setWorkspaces(list);
-          const diqit = list.find((w) => w.name?.toLowerCase() === 'diqit') || list[0];
-          setSelectedWorkspaceId(diqit._id);
-        } else {
-          setWorkspaces([]);
+        setWorkspaces(list);
+
+        if (!list.length) {
           setSelectedWorkspaceId(null);
+          return;
+        }
+
+        // Sync selectedWorkspaceId with route
+        if (routeWorkspaceId) {
+          const found = list.find((w) => String(w._id) === String(routeWorkspaceId));
+          if (found) {
+            setSelectedWorkspaceId(found._id);
+          } else {
+            // Route has invalid workspace id, redirect to first workspace
+            navigate(`/workspace/${list[0]._id}`, { replace: true });
+            setSelectedWorkspaceId(list[0]._id);
+          }
+        } else {
+          // No route workspace id, navigate to first workspace
+          navigate(`/workspace/${list[0]._id}`, { replace: true });
+          setSelectedWorkspaceId(list[0]._id);
         }
       } catch (err) {
         console.debug('load workspaces failed', err);
       }
     })();
-  }, [user, fetchBoards]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, routeWorkspaceId]); // Only sync when user or route changes
 
   useEffect(() => {
     if (!user) return;
@@ -122,19 +151,13 @@ const DashBoardPage = () => {
           existingIds.add(String(w._id));
         }
       }
-      if (toAdd.length) {
-        if (!selectedWorkspaceId && toAdd.length) {
-          setSelectedWorkspaceId(toAdd[0]._id);
-        }
-        return [...current, ...toAdd];
+      
+      // Only auto-select if nothing is currently selected
+      if (toAdd.length && !selectedWorkspaceId) {
+        setSelectedWorkspaceId(toAdd[0]._id);
       }
-
-      if (!selectedWorkspaceId && boardsWithWorkspace.length) {
-        const first = boardsWithWorkspace[0];
-        if (first && first._id) setSelectedWorkspaceId(String(first._id));
-      }
-
-      return current;
+      
+      return toAdd.length ? [...current, ...toAdd] : current;
     });
   }, [boards, selectedWorkspaceId]);
 
@@ -156,7 +179,7 @@ const DashBoardPage = () => {
     e?.preventDefault();
     if (submittingRef.current) return;
     if (title.trim().length < 2) {
-      alert('Tiêu đề phải có ít nhất 2 ký tự');
+      toast.error('Tiêu đề phải có ít nhất 2 ký tự');
       return;
     }
     try {
@@ -193,7 +216,7 @@ const DashBoardPage = () => {
     if (!editId) return;
     if (editingRef.current) return;
     if (editTitle.trim().length < 2) {
-      alert('Tiêu đề phải có ít nhất 2 ký tự');
+      toast.error('Tiêu đề phải có ít nhất 2 ký tự');
       return;
     }
     try {
@@ -209,12 +232,44 @@ const DashBoardPage = () => {
   };
 
   const onDelete = async (id: string) => {
-    const ok = window.confirm('Bạn có chắc muốn xóa bảng này không?');
-    if (!ok) return;
+    setDeletingBoardId(id);
+    setShowDeleteBoardConfirm(true);
+  };
+
+  const confirmDeleteBoard = async () => {
+    if (!deletingBoardId) return;
     try {
-      await useBoardStore.getState().removeBoard(id);
+      await useBoardStore.getState().removeBoard(deletingBoardId);
+      setShowDeleteBoardConfirm(false);
+      setDeletingBoardId(null);
     } catch (err) {
       console.error('delete board error', err);
+      toast.error('Xóa bảng thất bại');
+    }
+  };
+
+  const handleDeleteWorkspace = async (e: React.MouseEvent, ws: Workspace) => {
+    e.stopPropagation();
+    setDeletingWorkspace(ws);
+    setShowDeleteWorkspaceConfirm(true);
+  };
+
+  const confirmDeleteWorkspace = async () => {
+    if (!deletingWorkspace) return;
+    try {
+      await api.delete(`/workspaces/${deletingWorkspace._id}`);
+      setWorkspaces((cur) => cur.filter((w) => w._id !== deletingWorkspace._id));
+
+      if (selectedWorkspaceId === deletingWorkspace._id) {
+        const left = workspaces.filter((x) => x._id !== deletingWorkspace._id);
+        setSelectedWorkspaceId(left[0]?._id ?? null);
+      }
+      setShowDeleteWorkspaceConfirm(false);
+      setDeletingWorkspace(null);
+      toast.success('Xóa không gian thành công');
+    } catch (err) {
+      console.error('delete workspace error', err);
+      toast.error('Xóa không thành công');
     }
   };
 
@@ -252,17 +307,17 @@ const DashBoardPage = () => {
             </div>
           </div>
 
-          {/* Workspace Section */}
+          {/* Workspaces */}
           <div className="flex-1 overflow-y-auto custom-scrollbar">
             <div className="flex items-center justify-between mb-3">
-              <p className="text-[hsl(var(--muted-foreground))] text-xs font-semibold uppercase tracking-wider">
+              <p className="text-muted-foreground text-xs font-semibold uppercase tracking-wider">
                 Không gian làm việc
               </p>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => setShowCreateWorkspace(true)}
-                className="h-7 px-2 text-[hsl(var(--primary))] hover:bg-[hsl(var(--primary))]/10 rounded-lg"
+                className="h-7 px-2 text-primary hover:bg-primary/10 rounded-lg"
               >
                 <Plus className="w-4 h-4" />
               </Button>
@@ -273,81 +328,73 @@ const DashBoardPage = () => {
                 workspaces.map((ws) => (
                   <div 
                     key={ws._id} 
-                    className={`group relative rounded-xl transition-all duration-300 ${
+                    className={`group rounded-xl transition-all duration-300 ${
                       ws._id === selectedWorkspaceId 
                         ? 'bg-gradient-chat shadow-glow' 
-                        : 'hover:bg-[hsl(var(--muted))]'
+                        : 'hover:bg-muted'
                     }`}
                   >
                     <button
-                      onClick={() => setSelectedWorkspaceId(ws._id)}
-                      className={`w-full text-left p-3 rounded-xl flex items-center gap-3 transition-all duration-200 ${
+                      onClick={() => {
+                        navigate(`/workspace/${ws._id}`);
+                      }}
+                      className={`w-full text-left p-3 rounded-xl transition-all duration-200 ${
                         ws._id === selectedWorkspaceId 
-                          ? 'text-[hsl(var(--primary-foreground))]' 
-                          : 'text-[hsl(var(--foreground))]'
+                          ? 'text-primary-foreground' 
+                          : 'text-foreground'
                       }`}
                     >
-                      <div className={`w-2 h-2 rounded-full ${
-                        ws._id === selectedWorkspaceId 
-                          ? 'bg-white status-online' 
-                          : 'bg-[hsl(var(--primary))]'
-                      }`}></div>
-                      <span className="font-medium flex-1 truncate">{ws.name}</span>
-                      
+                      <div className="flex items-start gap-3">
+                        <div className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
+                          ws._id === selectedWorkspaceId 
+                            ? 'bg-white status-online' 
+                            : 'bg-primary'
+                        }`}></div>
+                        <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
+                          <span className="font-medium break-words">{ws.name}</span>
+                          <div className={`flex gap-1 ml-auto opacity-0 group-hover:opacity-100 transition-opacity duration-200 shrink-0 ${
+                            ws._id === selectedWorkspaceId ? 'opacity-100' : ''
+                          }`}>
+                            <button
+                              className={`h-6 w-6 rounded-md flex items-center justify-center transition-colors ${
+                                ws._id === selectedWorkspaceId 
+                                  ? 'hover:bg-white/20' 
+                                  : 'hover:bg-primary/10'
+                              }`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditWorkspaceId(ws._id);
+                                setEditWorkspaceName(ws.name || '');
+                                setShowEditWorkspace(true);
+                              }}
+                            >
+                              <Edit2 className="w-3 h-3" />
+                            </button>
+                            <button
+                              className={`h-6 w-6 rounded-md flex items-center justify-center transition-colors ${
+                                ws._id === selectedWorkspaceId 
+                                  ? 'hover:bg-destructive/20 text-destructive' 
+                                  : 'hover:bg-destructive/10 text-destructive'
+                              }`}
+                              onClick={async (e) => handleDeleteWorkspace(e, ws)}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     </button>
-
-                    {/* Hover Actions */}
-                    <div className={`absolute right-2 top-1/2 -translate-y-1/2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200 ${
-                      ws._id === selectedWorkspaceId ? 'opacity-100' : ''
-                    }`}>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 hover:bg-white/20 rounded-lg"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setEditWorkspaceId(ws._id);
-                          setEditWorkspaceName(ws.name || '');
-                          setShowEditWorkspace(true);
-                        }}
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-7 w-7 hover:bg-red-500/20 rounded-lg text-[hsl(var(--destructive))]"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          const ok = window.confirm(`Xóa không gian "${ws.name}"?`);
-                          if (!ok) return;
-                          try {
-                            await api.delete(`/workspaces/${ws._id}`);
-                            setWorkspaces((cur) => cur.filter((w) => w._id !== ws._id));
-                            if (selectedWorkspaceId === ws._id) {
-                              const left = workspaces.filter((x) => x._id !== ws._id);
-                              setSelectedWorkspaceId(left[0]?._id ?? null);
-                            }
-                          } catch (err) {
-                            console.error('delete workspace error', err);
-                            alert('Xóa không thành công');
-                          }
-                        }}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    </div>
                   </div>
                 ))
               ) : (
-                <div className="p-4 text-center bg-[hsl(var(--muted))] rounded-xl border-2 border-dashed border-[hsl(var(--border))]">
-                  <Layout className="w-8 h-8 text-[hsl(var(--muted-foreground))] mx-auto mb-2" />
-                  <p className="text-sm text-[hsl(var(--muted-foreground))] mb-3">
+                <div className="p-4 text-center bg-muted rounded-xl border-2 border-dashed border-border">
+                  <Layout className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
+                  <p className="text-sm text-muted-foreground mb-3">
                     Chưa có không gian làm việc
                   </p>
                   <Button 
                     onClick={() => setShowCreateWorkspace(true)} 
-                    className="w-full bg-gradient-chat text-[hsl(var(--primary-foreground))] shadow-soft"
+                    className="w-full bg-gradient-chat text-primary-foreground shadow-soft"
                   >
                     Tạo không gian mới
                   </Button>
@@ -355,6 +402,7 @@ const DashBoardPage = () => {
               )}
             </div>
           </div>
+
 
           {/* Profile Section */}
           <div className="mt-auto pt-4 border-t border-[hsl(var(--border))]">
@@ -785,7 +833,7 @@ const DashBoardPage = () => {
               e.preventDefault();
               if (editingWorkspaceRef.current) return;
               if (!editWorkspaceName.trim() || editWorkspaceName.trim().length < 2) {
-                alert('Tên không gian phải có ít nhất 2 ký tự');
+                toast.error('Tên không gian phải có ít nhất 2 ký tự');
                 return;
               }
               try {
@@ -794,9 +842,10 @@ const DashBoardPage = () => {
                 setWorkspaces((cur) => cur.map((w) => w._id === editWorkspaceId ? { ...w, name: editWorkspaceName.trim() } : w));
                 setShowEditWorkspace(false);
                 setEditWorkspaceId(null);
+                toast.success('Cập nhật không gian thành công');
               } catch (err) {
                 console.error('edit workspace error', err);
-                alert('Cập nhật không thành công');
+                toast.error('Cập nhật không thành công');
               } finally {
                 editingWorkspaceRef.current = false;
               }
@@ -837,6 +886,85 @@ const DashBoardPage = () => {
               </Button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Delete Board Confirmation Modal */}
+      {showDeleteBoardConfirm && deletingBoardId && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center animate-in fade-in duration-200">
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowDeleteBoardConfirm(false)} />
+          <div className="relative w-full max-w-md glass-strong p-8 rounded-2xl shadow-glow border border-[hsl(var(--border))] z-60 animate-in zoom-in-95 duration-300">
+            <div className="flex items-center justify-center mb-4">
+              <div className="w-16 h-16 rounded-full bg-destructive/10 flex items-center justify-center">
+                <Trash2 className="w-8 h-8 text-destructive" />
+              </div>
+            </div>
+            <h3 className="text-xl font-bold text-[hsl(var(--foreground))] mb-3 text-center">
+              Xác nhận xóa bảng
+            </h3>
+            <p className="text-sm text-[hsl(var(--muted-foreground))] mb-6 text-center">
+              Bạn có chắc chắn muốn xóa bảng này? Hành động này không thể hoàn tác.
+            </p>
+            <div className="flex justify-end gap-3">
+              <Button 
+                variant="ghost" 
+                onClick={() => {
+                  setShowDeleteBoardConfirm(false);
+                  setDeletingBoardId(null);
+                }}
+                className="hover:bg-[hsl(var(--muted))] rounded-xl px-6"
+              >
+                Hủy
+              </Button>
+              <Button 
+                onClick={confirmDeleteBoard}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90 px-8 rounded-xl"
+              >
+                Xóa bảng
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Workspace Confirmation Modal */}
+      {showDeleteWorkspaceConfirm && deletingWorkspace && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center animate-in fade-in duration-200">
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowDeleteWorkspaceConfirm(false)} />
+          <div className="relative w-full max-w-md glass-strong p-8 rounded-2xl shadow-glow border border-[hsl(var(--border))] z-60 animate-in zoom-in-95 duration-300">
+            <div className="flex items-center justify-center mb-4">
+              <div className="w-16 h-16 rounded-full bg-destructive/10 flex items-center justify-center">
+                <Trash2 className="w-8 h-8 text-destructive" />
+              </div>
+            </div>
+            <h3 className="text-xl font-bold text-[hsl(var(--foreground))] mb-3 text-center">
+              Xác nhận xóa không gian
+            </h3>
+            <p className="text-sm text-[hsl(var(--muted-foreground))] mb-2 text-center">
+              Bạn có chắc chắn muốn xóa không gian <strong>"{deletingWorkspace.name}"</strong>?
+            </p>
+            <p className="text-sm text-[hsl(var(--muted-foreground))] mb-6 text-center">
+              Hành động này không thể hoàn tác.
+            </p>
+            <div className="flex justify-end gap-3">
+              <Button 
+                variant="ghost" 
+                onClick={() => {
+                  setShowDeleteWorkspaceConfirm(false);
+                  setDeletingWorkspace(null);
+                }}
+                className="bg-gradient-chat text-[hsl(var(--primary-foreground))] shadow-glow hover:shadow-[0_0_60px_hsl(200_100%_70%/0.4)] px-8 rounded-xl"
+              >
+                Hủy
+              </Button>
+              <Button 
+                onClick={confirmDeleteWorkspace}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90 px-8 rounded-xl"
+              >
+                Xóa không gian
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 

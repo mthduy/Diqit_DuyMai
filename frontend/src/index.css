@@ -157,6 +157,12 @@
   .bg-gradient-purple {
     background: var(--gradient-purple);
   }
+  /* List accents used by Board lists (moved from component) */
+  .list-accent-1 { background: linear-gradient(135deg, hsl(200, 100%, 75%), hsl(190, 100%, 85%)); }
+  .list-accent-2 { background: linear-gradient(135deg, hsl(280, 80%, 75%), hsl(260, 80%, 85%)); }
+  .list-accent-3 { background: linear-gradient(135deg, hsl(160, 80%, 70%), hsl(140, 80%, 80%)); }
+  .list-accent-4 { background: linear-gradient(135deg, hsl(30, 95%, 70%), hsl(10, 90%, 75%)); }
+  .list-accent-5 { background: linear-gradient(135deg, hsl(190, 100%, 70%), hsl(200, 100%, 85%)); }
   /* === Animations & Shadow === */
   .shadow-soft {
     box-shadow: var(--shadow-soft);

@@ -104,19 +104,25 @@ export const logout = async (req: Request, res: Response) => {
     const token = req.cookies?.refreshToken;
     if (!token) {
       return res.status(400).json({ message: 'Token not found!' });
-    } else {
-      await Session.deleteOne({ refreshToken: token });
-      res.clearCookie('refreshToken');
     }
+
+    // Xoá refresh token trong DB
+    await Session.deleteOne({ refreshToken: token });
+
+    // Xoá cookie phía client
+    res.clearCookie('refreshToken', {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+    });
 
     return res.sendStatus(204);
   } catch (error) {
-    console.log('Error in logout:', error);
-    return res
-      .status(500)
-      .json({ message: 'Server error, please try again later!' });
+    console.error('Error in logout:', error);
+    return res.status(500).json({ message: 'Server error, please try again later!' });
   }
 };
+
 
 export const refreshToken = async (req: Request, res: Response) => {
   try {

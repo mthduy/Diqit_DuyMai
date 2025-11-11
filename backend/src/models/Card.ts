@@ -1,4 +1,5 @@
-import mongoose, { Schema, type Types } from 'mongoose';
+import mongoose, { Schema, Types } from 'mongoose';
+import type { Document } from 'mongoose';
 import type { IList } from './List.js';
 import type { IBoard } from './Board.js';
 import type { IUser } from './User.js';
@@ -9,9 +10,17 @@ export interface ICard extends Document {
   listId: Types.ObjectId | IList;
   boardId: Types.ObjectId | IBoard;
   labels: string[];
+  comments?: Array<{
+    _id?: Types.ObjectId;
+    author?: Types.ObjectId | IUser;
+    text: string;
+    createdAt?: Date;
+  }>;
   dueDate?: Date;
   members: Types.ObjectId[] | IUser[];
   position: number;
+  createdBy?: Types.ObjectId | IUser;
+  completed: boolean;
   _destroy: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -24,9 +33,16 @@ const cardSchema = new Schema<ICard>(
     listId: { type: Schema.Types.ObjectId, ref: 'List', required: true },
     boardId: { type: Schema.Types.ObjectId, ref: 'Board', required: true },
     labels: [{ type: String }],
+    comments: [{
+      author: { type: Schema.Types.ObjectId, ref: 'User' },
+      text: { type: String, trim: true },
+      createdAt: { type: Date, default: Date.now }
+    }],
     dueDate: { type: Date },
     members: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     position: { type: Number, required: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    completed: { type: Boolean, default: false },
     _destroy: { type: Boolean, default: false },
   },
   { timestamps: true }

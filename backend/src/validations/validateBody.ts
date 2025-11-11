@@ -6,12 +6,11 @@ export const validateBody = (schema: ZodSchema<any>) => {
   return (req: Request, res: Response, next: NextFunction) => {
     const result = schema.safeParse(req.body);
     if (result.success) {
-      // replace body with parsed data (useful for coercions)
       req.body = result.data;
       return next();
     }
 
-    // format zod errors into a simple fields map
+  
     const fields: Record<string, string> = {};
     for (const issue of result.error.issues) {
       const key = issue.path.join('.') || '_';

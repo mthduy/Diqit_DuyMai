@@ -33,6 +33,7 @@ function App() {
 
           <Route element={<ProtectedRoute />}>
             <Route path="/" element={<DashBoardPage />} />
+            <Route path="/workspace/:id" element={<DashBoardPage />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/board/:id" element={<BoardPage />} />
           </Route>

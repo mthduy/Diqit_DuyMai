@@ -24,4 +24,15 @@ export interface CardItem {
   listId: string;
   boardId: string;
   position: number;
+  completed?: boolean;
+  members?: Array<string | { _id?: string; displayName?: string; username?: string; avatarUrl?: string }>;
+  labels?: string[];
+  comments?: Array<{
+    _id: string;
+    text: string;
+    author?: { _id?: string; displayName?: string; username?: string; avatarUrl?: string } | string;
+    createdAt?: string;
+  }>;
+  createdAt?: string;
+  createdBy?: { _id?: string; displayName?: string; username?: string; avatarUrl?: string };
 }

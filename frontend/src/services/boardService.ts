@@ -18,7 +18,7 @@ export const boardService = {
   },
 
   get: async (id: string): Promise<{ board: Board; lists: ListItem[]; cards: CardItem[] }> => {
-    const res = await api.get(`/boards/${id}`, { withCredentials: true });
+    const res = await api.get(`/boards/${id}`, { withCredentials: false });
     return res.data as { board: Board; lists: ListItem[]; cards: CardItem[] };
   },
 

@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { v2 as cloudinary } from 'cloudinary';
 import streamifier from 'streamifier';
+import User, { type IUser } from '../models/User.js';
 
 
 // configure cloudinary using env variables
@@ -32,23 +33,18 @@ export const test = async (req: Request, res: Response) => {
 
 export const updateProfile = async (req: Request, res: Response) => {
   try {
-    const user = req.user;
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
+    const user = req.user as IUser | undefined;
+    if (!user) return res.status(404).json({ message: 'User not found' });
 
-    const allowedFields: Partial<Record<string, any>> = {};
     const { displayName, email, phone, avatarUrl } = req.body;
+    const allowedFields: Partial<Pick<IUser, 'displayName' | 'email' | 'phone' | 'avatarUrl'>> = {};
 
-    if (typeof displayName === 'string')
-      allowedFields.displayName = displayName;
+    if (typeof displayName === 'string') allowedFields.displayName = displayName;
     if (typeof email === 'string') allowedFields.email = email;
     if (typeof phone === 'string') allowedFields.phone = phone;
     if (typeof avatarUrl === 'string') allowedFields.avatarUrl = avatarUrl;
 
-    const updatedUser = await (user as any).constructor
-      .findByIdAndUpdate(user._id, { $set: allowedFields }, { new: true })
-      .select('-hashedPassword');
+    const updatedUser = await User.findByIdAndUpdate(user._id, { $set: allowedFields }, { new: true }).select('-hashedPassword');
 
     return res.status(200).json({ user: updatedUser });
   } catch (error) {
@@ -65,8 +61,8 @@ export const uploadAvatar = async (req: Request, res: Response) => {
       console.error('Cloudinary env vars missing');
       return res.status(500).json({ message: 'Cloudinary not configured on server' });
     }
-    const user = req.user;
-    if (!user) return res.status(404).json({ message: 'User not found' });
+  const user = req.user as IUser | undefined;
+  if (!user) return res.status(404).json({ message: 'User not found' });
 
     if (!req.file || !req.file.buffer)
       return res.status(400).json({ message: 'No file uploaded' });
@@ -75,29 +71,25 @@ export const uploadAvatar = async (req: Request, res: Response) => {
 
     // delete previous avatar on Cloudinary if exists
     try {
-      if ((user as any).avatarId) {
-        await cloudinary.uploader.destroy((user as any).avatarId).catch(() => {});
+      if (user.avatarId) {
+        await cloudinary.uploader.destroy(user.avatarId).catch(() => {});
       }
     } catch (e) {
       console.error('Error deleting previous avatar:', e);
     }
 
-    const uploadResult: any = await new Promise((resolve, reject) => {
-      const uploadStream = cloudinary.uploader.upload_stream({ folder: 'avatars', resource_type: 'image' }, (error: any, result: any) => {
+    const uploadResult = await new Promise<{ secure_url?: string; public_id?: string }>((resolve, reject) => {
+      const uploadStream = cloudinary.uploader.upload_stream({ folder: 'avatars', resource_type: 'image' }, (error, result) => {
         if (error) return reject(error);
-        resolve(result);
+        resolve(result as { secure_url?: string; public_id?: string });
       });
       streamifier.createReadStream(buffer).pipe(uploadStream);
     });
 
-    const avatarUrl = uploadResult.secure_url;
-    const avatarId = uploadResult.public_id;
+    const avatarUrl = uploadResult?.secure_url;
+    const avatarId = uploadResult?.public_id;
 
-    const updatedUser = await (user as any).constructor.findByIdAndUpdate(
-      user._id,
-      { $set: { avatarUrl, avatarId } },
-      { new: true }
-    ).select('-hashedPassword');
+    const updatedUser = await User.findByIdAndUpdate(user._id, { $set: { avatarUrl, avatarId } }, { new: true }).select('-hashedPassword');
 
     return res.status(200).json({ user: updatedUser });
   } catch (error: any) {

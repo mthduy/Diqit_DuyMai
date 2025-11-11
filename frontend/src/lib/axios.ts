@@ -10,11 +10,14 @@ const api = axios.create({
 api.interceptors.request.use((config) => {
   const { accessToken } = useAuthStore.getState();
 
+
+  // send header
   if (accessToken) {
     config.headers.Authorization = `Bearer ${accessToken}`;
   }
   return config;
 });
+
 // tự động gọi refresh api khi access token hết hạn
 api.interceptors.response.use(
   (res) => res,

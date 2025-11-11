@@ -10,8 +10,7 @@ export const authService = {
   ) => {
     const res = await api.post(
       '/auth/register',
-      { username, password, email, firstName, lastName },
-      { withCredentials: true }
+      { username, password, email, firstName, lastName }
     );
     return res.data;
   },
@@ -48,7 +47,7 @@ export const authService = {
   /* eslint-enable @typescript-eslint/no-explicit-any */
 
   fetchMe: async () => {
-    const res = await api.get('/users/me', { withCredentials: true });
+    const res = await api.get('/users/me');
     return authService.normalizeUser(res.data.user);
   },
 
