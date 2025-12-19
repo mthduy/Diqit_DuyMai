@@ -9,7 +9,7 @@ let _latestBoardsFetchId = 0;
 type BoardState = {
   boards: Board[];
   loading: boolean;
-  fetchBoards: (workspace?: string) => Promise<void>;
+  fetchBoards: (workspace?: string, q?: string) => Promise<void>;
   addBoard: (payload: { title: string; description?: string; workspace?: string }) => Promise<import('@/types/board').Board | void>;
   updateBoard: (id: string, payload: { title?: string; description?: string }) => Promise<import('@/types/board').Board | void>;
   removeBoard: (id: string) => Promise<void>;
@@ -19,12 +19,12 @@ export const useBoardStore = create<BoardState>((set) => ({
   boards: [],
   loading: false,
 
-  fetchBoards: async (workspace?: string) => {
+  fetchBoards: async (workspace?: string, q?: string) => {
     const fetchId = ++_latestBoardsFetchId;
     try {
       set({ loading: true });
-      console.debug('useBoardStore.fetchBoards start', { workspace, fetchId });
-      const boards = await boardService.list(workspace);
+      console.debug('useBoardStore.fetchBoards start', { workspace, q, fetchId });
+      const boards = await boardService.list(workspace, q);
       console.debug('useBoardStore.fetchBoards result', { count: boards?.length ?? 0, fetchId });
       // only apply this result if it's the latest fetch
       if (fetchId !== _latestBoardsFetchId) {

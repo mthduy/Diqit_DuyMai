@@ -7,11 +7,13 @@ import { toast } from "sonner";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useNavigate } from "react-router-dom";
-import { User, Mail, Phone, Image } from "lucide-react";
+import { User, Mail, Phone, Image, LogOut } from "lucide-react";
+import { useTranslation } from 'react-i18next';
 
 const ProfilePage = () => {
   const user = useAuthStore((s) => s.user);
   const fetchMe = useAuthStore((s) => s.fetchMe);
+  const logout= useAuthStore((s)=> s.logout)
   const navigate = useNavigate();
 
   const [displayName, setDisplayName] = useState<string>(user?.displayName || "");
@@ -21,6 +23,7 @@ const ProfilePage = () => {
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [loading, setLoading] = useState(false);
+  const { t } = useTranslation();
 
   useEffect(() => {
     setDisplayName(user?.displayName || "");
@@ -31,12 +34,17 @@ const ProfilePage = () => {
 
   useEffect(() => {
     return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (previewUrl) {
+        try {
+          URL.revokeObjectURL(previewUrl);
+        } catch {
+          // ignore invalid URL errors
+        }
+      }
     };
   }, [previewUrl]);
 
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const onSubmit = async () => {
     setLoading(true);
     try {
       if (avatarFile) {
@@ -73,15 +81,28 @@ const ProfilePage = () => {
     setAvatarUrl(url);
   };
 
+ 
+
+  const handleLogout= async () => {
+    try{
+      await logout(); 
+      toast.success("Đăng xuất thành công!"); 
+      navigate("/login"); 
+
+    }catch(err){
+      console.error("Lỗi: ",err); 
+      toast.error("Đăng xuất thất bại!")
+    }
+  }
   return (
     <div className="min-h-screen bg-gradient-purple p-4 sm:p-6 lg:p-8">
       <div className="max-w-5xl mx-auto">
         {/* Header */}
         <div className="mb-8 message-bounce">
           <h1 className="text-3xl sm:text-4xl text-center font-bold text-foreground mb-2">
-            HỒ SƠ CỦA TÔI
+            {t('profile.title')}
           </h1>
-          <p className="text-muted-foreground text-center">Quản lý thông tin cá nhân của bạn</p>
+          <p className="text-muted-foreground text-center">{t('profile.subtitle')}</p>
         </div>
 
         {/* Main Card */}
@@ -101,8 +122,11 @@ const ProfilePage = () => {
                       />
                     ) : (
                       <AvatarFallback className="text-3xl bg-gradient-chat text-primary-foreground font-semibold">
-                        {(user?.username || "U")[0].toUpperCase()}
-                      </AvatarFallback>
+                          {(() => {
+                            const name = typeof user?.username === 'string' && user?.username ? user.username : 'U';
+                            return String(name[0] || 'U').toUpperCase();
+                          })()}
+                        </AvatarFallback>
                     )}
                   </Avatar>
                 </div>
@@ -110,7 +134,7 @@ const ProfilePage = () => {
                 <div className="w-full space-y-2">
                   <label className="flex items-center gap-2 text-sm font-medium text-foreground">
                     <Image className="w-4 h-4 text-primary" />
-                    Ảnh đại diện
+                    {t('profile.avatar')}
                   </label>
                   <div className="relative">
                     <Input
@@ -142,7 +166,7 @@ const ProfilePage = () => {
                 <div className="space-y-2">
                   <label className="flex items-center gap-2 text-sm font-medium text-foreground">
                     <User className="w-4 h-4 text-primary" />
-                    Tên hiển thị
+                    {t('profile.displayName')}
                   </label>
                   <Input 
                     value={displayName} 
@@ -169,7 +193,7 @@ const ProfilePage = () => {
                 <div className="space-y-2">
                   <label className="flex items-center gap-2 text-sm font-medium text-foreground">
                     <Phone className="w-4 h-4 text-primary" />
-                    Số điện thoại
+                    {t('profile.phone')}
                   </label>
                   <Input 
                     value={phone} 
@@ -196,7 +220,7 @@ const ProfilePage = () => {
                         Đang lưu...
                       </span>
                     ) : (
-                      "Lưu thay đổi"
+                      <span>{t('profile.saveChanges')}</span>
                     )}
                   </Button>
                   <Button 
@@ -205,8 +229,19 @@ const ProfilePage = () => {
                     onClick={onCancel}
                     className="flex-1 sm:flex-initial glass border-2 hover:bg-muted/50 font-medium py-6 rounded-xl transition-all duration-200"
                   >
-                    Hủy bỏ
+                    {t('profile.cancel')}
                   </Button>
+                </div>
+                  <div className="pt-4 border-t border-border">
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      onClick={handleLogout}
+                      className="w-full bg-red-500 hover:bg-red-600 text-white font-medium py-6 rounded-xl shadow-soft hover:shadow-glow transition-all duration-300 flex items-center justify-center gap-2"
+                    >
+                      <LogOut className="w-5 h-5" />
+                      {t('profile.logout')}
+                    </Button>
                 </div>
               </div>
             </div>

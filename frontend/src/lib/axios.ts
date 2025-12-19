@@ -18,13 +18,13 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// tự động gọi refresh api khi access token hết hạn
+// auto call refresh token api when access token expired
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
     const originalRequest = error.config;
 
-    // những api không cần check
+    // APIs that do not require token refresh
     if (
       originalRequest.url.includes('/auth/login') ||
       originalRequest.url.includes('/auth/register') ||

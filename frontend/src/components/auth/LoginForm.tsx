@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useAuthStore } from '@/stores/useAuthStore';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 
 const loginSchema = z.object({
   username: z.string().min(3, 'Tên đăng nhập ít nhất phải có 3 ký tự'),
@@ -22,6 +22,7 @@ export function LoginForm({
 }: React.ComponentProps<'div'>) {
   const { login } = useAuthStore();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const {
     register,
@@ -34,7 +35,10 @@ export function LoginForm({
   const onSubmit = async (data: LoginFormValue) => {
     const { username, password } = data;
     await login(username, password);
-    navigate('/');
+    // If redirected here (AcceptPage saved state.from), return there; otherwise go home
+    const state = location.state as { from?: { pathname?: string } } | undefined;
+    const to = state?.from?.pathname || '/';
+    navigate(to);
   };
 
   return (

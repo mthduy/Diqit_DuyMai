@@ -4,6 +4,7 @@ import type { IUser } from './User.js';
 export interface IBoard extends Document {
   title: string;
   description?: string;
+  background?: string;
   owner: Types.ObjectId | IUser;
   members: Types.ObjectId[] | IUser[];
   workspace: Types.ObjectId | string;
@@ -16,6 +17,7 @@ const boardSchema = new Schema<IBoard>(
   {
     title: { type: String, required: true, trim: true },
     description: { type: String, trim: true },
+    background: { type: String, trim: true },
     owner: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     members: [{ type: Schema.Types.ObjectId, ref: 'User' }],
     workspace: { type: Schema.Types.ObjectId, ref: 'Workspace', required: true, index: true },
@@ -24,11 +26,8 @@ const boardSchema = new Schema<IBoard>(
   { timestamps: true }
 );
 
-// Indexes
-// Quickly find boards by owner or by member membership
 boardSchema.index({ owner: 1 });
 boardSchema.index({ members: 1 });
-// Optional: query by title (case sensitive) or createdAt for sorting
 boardSchema.index({ title: 1 });
 
 

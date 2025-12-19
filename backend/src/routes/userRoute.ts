@@ -1,6 +1,6 @@
 import express from 'express';
 import multer from 'multer';
-import { authMe, test, updateProfile, uploadAvatar } from '../controllers/userController.js';
+import { authMe, updateProfile, uploadAvatar, findUserByEmail, searchUsers } from '../controllers/userController.js';
 
 const router = express.Router();
 
@@ -9,8 +9,10 @@ const storage = multer.memoryStorage();
 const upload = multer({ storage });
 
 router.get('/me', authMe);
+router.get('/find', findUserByEmail);
+router.get('/search', searchUsers);
 router.put('/me', updateProfile);
 router.post('/me/avatar', upload.single('avatar'), uploadAvatar);
-router.get('/test', test);
+// router.get('/test', test);
 
 export default router;

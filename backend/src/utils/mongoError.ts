@@ -5,17 +5,10 @@ type ParsedMongoError = {
   body: Record<string, unknown>;
 };
 
-/**
- * Parse common Mongo / Mongoose errors into HTTP-friendly responses.
- * - duplicate key (code 11000) -> 409
- * - validation error -> 400 with field messages
- * - cast error -> 400
- * - network errors -> 503
- */
+
 export function parseMongoError(error: any): ParsedMongoError | null {
   if (!error || typeof error !== 'object') return null;
 
-  // MongoDB duplicate key error
   if (error.name === 'MongoServerError' && (error as any).code === 11000) {
     const keyValue = (error as any).keyValue || {};
     return {
@@ -27,7 +20,6 @@ export function parseMongoError(error: any): ParsedMongoError | null {
     };
   }
 
-  // Mongoose validation error
   if (error.name === 'ValidationError') {
     const fields: Record<string, string> = {};
     for (const key of Object.keys(error.errors || {})) {
@@ -46,7 +38,20 @@ export function parseMongoError(error: any): ParsedMongoError | null {
     };
   }
 
-  // Cast errors (invalid ObjectId etc.)
+  if (error.name === 'DocumentNotFoundError') {
+    return {
+      status: 404,
+      body: { message: 'Document not found', details: error.message },
+    };
+  }
+
+  if (error.name === 'VersionError') {
+    return {
+      status: 409,
+      body: { message: 'Version conflict', details: error.message },
+    };
+  }
+
   if (error.name === 'CastError' || error.name === 'BSONTypeError') {
     return {
       status: 400,
@@ -54,7 +59,6 @@ export function parseMongoError(error: any): ParsedMongoError | null {
     };
   }
 
-  // Network / server errors
   if (error.name === 'MongoNetworkError' || error.name === 'MongooseServerSelectionError') {
     return {
       status: 503,
@@ -62,10 +66,34 @@ export function parseMongoError(error: any): ParsedMongoError | null {
     };
   }
 
+  if (error.name === 'MongoServerError') {
+    const code = (error as any).code;
+    if (code === 121) {
+      return {
+        status: 400,
+        body: { message: 'Document validation failed (server)', details: error.message },
+      };
+    }
+
+    if (typeof code === 'number') {
+      return {
+        status: 400,
+        body: { message: 'Database write error', code, details: error.message },
+      };
+    }
+  }
+
+  if (error.name === 'BulkWriteError') {
+    const code = (error as any).code;
+    return {
+      status: code === 11000 ? 409 : 400,
+      body: { message: 'Bulk write error', code, details: error.message },
+    };
+  }
+
   return null;
 }
 
-// Express error handler middleware that uses parseMongoError to respond.
 export function mongoErrorHandler(
   err: any,
   _req: Request,

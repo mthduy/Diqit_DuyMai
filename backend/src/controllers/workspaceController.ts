@@ -1,22 +1,26 @@
-import type { Request, Response } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
 import { Workspace } from '../models/Workspace.js';
 import { Board } from '../models/Board.js';
+import { List } from '../models/List.js';
+import { Card } from '../models/Card.js';
+import User from '../models/User.js';
 import type { IWorkspace } from '../models/Workspace.js';
 import type { IUser } from '../models/User.js';
+import { createNotification } from './notificationController.js';
 
-export const createWorkspace = async (req: Request, res: Response) => {
+export const createWorkspace = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { name, members } = req.body;
     const owner = req.user as (IUser & { _id?: string | mongoose.Types.ObjectId }) | undefined;
-    const ownerId = owner?._id;
-    if (!ownerId) return res.status(401).json({ message: 'Unauthorized' });
 
-    // Normalize members array and ensure owner is also included as a string id list
+    const ownerId = owner?._id;
+    if (!ownerId) 
+      return res.status(401).json({ message: 'Unauthorized' });
+
     const membersList: string[] = Array.isArray(members) ? members.map(String) : [];
     const ownerIdStr = String(ownerId);
     if (!membersList.map(String).includes(ownerIdStr)) membersList.push(ownerIdStr);
-
     const doc = await Workspace.create({
       name,
       owner: new mongoose.Types.ObjectId(ownerIdStr),
@@ -25,18 +29,16 @@ export const createWorkspace = async (req: Request, res: Response) => {
     return res.status(201).json({ workspace: doc });
   } catch (error) {
     console.error('createWorkspace error', error);
-    return res.status(500).json({ message: 'Server error' });
+    return next(error);
   }
 };
 
-export const listWorkspaces = async (req: Request, res: Response) => {
+export const listWorkspaces = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = req.user as IUser | undefined;
     const userId = user?._id;
     if (!userId) 
-      return res.status(401).json({ message: 'Unauthorized' });
-
-    
+      return res.status(401).json({ message: 'Unauthorized' });   
     const boards = await Board.find({ $or: [{ owner: userId }, { members: userId }], workspace: { $exists: true, $ne: null } }).select('workspace').lean();
     const workspaceIdStrings = Array.from(new Set((boards as Array<{ workspace?: string | mongoose.Types.ObjectId }>)
       .map((b) => String(b.workspace)).filter(Boolean)));
@@ -48,16 +50,18 @@ export const listWorkspaces = async (req: Request, res: Response) => {
         { members: userId },
         { _id: { $in: workspaceObjectIds } },
       ],
-    }).sort({ updatedAt: -1 });
+    })
+    .populate('members', '_id username email displayName avatarUrl')
+    .sort({ updatedAt: -1 });
 
     return res.status(200).json({ workspaces });
   } catch (error) {
     console.error('listWorkspaces error', error);
-    return res.status(500).json({ message: 'Server error' });
+    return next(error);
   }
 };
 
-export const getWorkspaceById = async (req: Request, res: Response) => {
+export const getWorkspaceById = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
     const user = req.user as IUser | undefined;
@@ -66,29 +70,30 @@ export const getWorkspaceById = async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Invalid workspace id' });
     }
 
-    // Tìm workspace
-    const workspace = await Workspace.findById(id);
+
+    const workspace = await Workspace.findById(id)
+      .populate('members', '_id username email displayName avatarUrl');
     if (!workspace)
        return res.status(404).json({ message: 'Workspace not found' });
 
-    //  Kiểm tra quyền truy cập (owner hoặc member)
+
     const isMemberOrOwner =
       workspace.owner?.toString() === String(userId) ||
       (workspace.members || []).map(String).includes(String(userId));
     if (!isMemberOrOwner)
        return res.status(403).json({ message: 'Forbidden' });
 
-    // Lấy toàn bộ boards trong workspace đó
-    const boards = await Board.find({ workspace: id }).sort({ updatedAt: -1 });
+
+    const boards = await Board.find({ workspace: id }).sort({ updatedAt: 1 });
 
     return res.status(200).json({ workspace, boards });
   } catch (error) {
     console.error('getWorkspaceById error', error);
-    return res.status(500).json({ message: 'Server error' });
+    return next(error);
   }
 };
 
-export const updateWorkspace = async (req: Request, res: Response) => {
+export const updateWorkspace = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
     if (!mongoose.isValidObjectId(id)) 
@@ -106,18 +111,209 @@ export const updateWorkspace = async (req: Request, res: Response) => {
 
     const { name, members } = req.body;
     const updates: Partial<Pick<IWorkspace, 'name' | 'members'>> = {};
-    if (typeof name === 'string' && name.trim().length >= 2) updates.name = name.trim();
-    if (Array.isArray(members)) updates.members = members.map(String).filter((s) => mongoose.isValidObjectId(s)).map((s) => new mongoose.Types.ObjectId(s));
-
+    
+    // Track if name changed for notification
+    let nameChanged = false;
+    let oldName = workspace.name;
+    
+    if (typeof name === 'string' && name.trim().length >= 2) {
+      const newName = name.trim();
+      if (newName !== workspace.name) {
+        nameChanged = true;
+        updates.name = newName;
+      }
+    }
+    
+    if (Array.isArray(members)) {
+      // Filter valid ObjectIds
+      const candidateIds = members
+        .map(String)
+        .filter((s) => mongoose.isValidObjectId(s));
+      
+      const uniqueIds = Array.from(new Set(candidateIds));
+      
+      // SECURITY: Validate that all member IDs exist in database
+      if (uniqueIds.length > 0) {
+        const existing = await User.find({ _id: { $in: uniqueIds } }, { _id: 1 }).lean();
+        const existingSet = new Set(existing.map((u) => String(u._id)));
+        const missing = uniqueIds.filter((id) => !existingSet.has(id));
+        
+        if (missing.length > 0) {
+          return res.status(400).json({ 
+            message: 'Some member IDs do not exist', 
+            fields: { members: missing } 
+          });
+        }
+      }
+      
+      // Detect new members and removed members
+      const oldMemberIds = (workspace.members || []).map(String);
+      const newMemberIds = uniqueIds;
+      
+      const addedMembers = newMemberIds.filter(id => !oldMemberIds.includes(id));
+      const removedMembers = oldMemberIds.filter(id => !newMemberIds.includes(id));
+      
+      // Notify ALL members when someone is added
+      if (addedMembers.length > 0) {
+        const addedMemberNames = await User.find({ _id: { $in: addedMembers } })
+          .select('displayName username')
+          .lean();
+        const addedNames = addedMemberNames.map(u => u.displayName || u.username).join(', ');
+        
+        // Notify all members (old + new, except the one who made the change)
+        const allMemberIds = [...new Set([...oldMemberIds, ...newMemberIds])];
+        for (const memberId of allMemberIds) {
+          if (memberId !== String(userId)) {
+            await createNotification({
+              recipient: memberId,
+              sender: String(userId),
+              type: 'workspace_invite',
+              message: addedNames,
+              relatedWorkspace: String(workspace._id),
+            });
+          }
+        }
+      }
+      
+      // Notify ALL remaining members when someone is removed
+      if (removedMembers.length > 0) {
+        const removedMemberNames = await User.find({ _id: { $in: removedMembers } })
+          .select('displayName username')
+          .lean();
+        const removedNames = removedMemberNames.map(u => u.displayName || u.username).join(', ');
+        
+        // Notify all remaining members (except the one who made the change)
+        for (const memberId of newMemberIds) {
+          if (memberId !== String(userId)) {
+            await createNotification({
+              recipient: memberId,
+              sender: String(userId),
+              type: 'workspace_remove',
+              message: removedNames,
+              relatedWorkspace: String(workspace._id),
+            });
+          }
+        }
+        
+        // Also notify the removed members themselves
+        for (const memberId of removedMembers) {
+          const removedMember = removedMemberNames.find(u => String(u._id) === memberId);
+          const removedName = removedMember ? (removedMember.displayName || removedMember.username) : 'A member';
+          await createNotification({
+            recipient: memberId,
+            sender: String(userId),
+            type: 'workspace_remove',
+            message: removedName,
+            relatedWorkspace: String(workspace._id),
+          });
+        }
+      }
+      
+      updates.members = uniqueIds.map((s) => new mongoose.Types.ObjectId(s));
+    }
+    
     const updated = await Workspace.findByIdAndUpdate(id, { $set: updates }, { new: true });
+    
+    // Notify all members if name changed
+    if (nameChanged && updated) {
+      const allMemberIds = (updated.members || []).map(String);
+      for (const memberId of allMemberIds) {
+        if (memberId !== String(userId)) {
+          await createNotification({
+            recipient: memberId,
+            sender: String(userId),
+            type: 'workspace_invite',
+            message: updated.name,
+            relatedWorkspace: String(updated._id),
+          });
+        }
+      }
+    }
+    
     return res.status(200).json({ workspace: updated });
   } catch (error) {
     console.error('updateWorkspace error', error);
-    return res.status(500).json({ message: 'Server error' });
+    return next(error);
   }
 };
 
-export const deleteWorkspace = async (req: Request, res: Response) => {
+export const deleteWorkspace = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { id } = req.params;
+    const { confirmName } = req.body;
+
+    if (!mongoose.isValidObjectId(id)) 
+      return res.status(400).json({ message: 'Invalid workspace id' });
+    
+    const user = req.user as IUser | undefined;
+    const userId = user?._id;
+    if (!userId) 
+      return res.status(401).json({ message: 'Unauthorized' });
+
+    const workspace = await Workspace.findById(id);
+    if (!workspace) 
+      return res.status(404).json({ message: 'Workspace not found' });
+
+    if (String(workspace.owner) !== String(userId)) 
+      return res.status(403).json({ message: 'Only owner can delete workspace' });
+
+    // Validation: Require workspace name confirmation
+    if (!confirmName || typeof confirmName !== 'string') {
+      return res.status(400).json({ 
+        message: 'Please enter the workspace name to confirm deletion',
+        field: 'confirmName'
+      });
+    }
+
+    if (confirmName.trim() !== workspace.name.trim()) {
+      return res.status(400).json({ 
+        message: 'Workspace name does not match. Please enter the exact name to confirm.',
+        field: 'confirmName'
+      });
+    }
+
+    // Notify all members before deleting
+    const memberIds = (workspace.members || []).map(String);
+    for (const memberId of memberIds) {
+      if (memberId !== String(userId)) {
+        await createNotification({
+          recipient: memberId,
+          sender: String(userId),
+          type: 'workspace_deleted',
+          message: workspace.name,
+          relatedWorkspace: String(workspace._id),
+        });
+      }
+    }
+
+    // CASCADE DELETE: Delete all related data
+    // 1. Find all boards in this workspace
+    const boards = await Board.find({ workspace: id }).select('_id').lean();
+    const boardIds = boards.map(b => b._id);
+
+    // 2. Delete all related data in parallel for performance
+    await Promise.all([
+      // Delete all cards in these boards
+      Card.deleteMany({ boardId: { $in: boardIds } }),
+      // Delete all lists in these boards
+      List.deleteMany({ boardId: { $in: boardIds } }),
+      // Delete all boards in this workspace
+      Board.deleteMany({ workspace: id }),
+      // Delete the workspace itself
+      Workspace.findByIdAndDelete(id)
+    ]);
+
+    return res.status(200).json({ 
+      message: 'Workspace and all related boards deleted successfully',
+      deletedBoards: boardIds.length 
+    });
+  } catch (error) {
+    console.error('deleteWorkspace error', error);
+    return next(error);
+  }
+};
+
+export const leaveWorkspace = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { id } = req.params;
     if (!mongoose.isValidObjectId(id)) 
@@ -131,78 +327,35 @@ export const deleteWorkspace = async (req: Request, res: Response) => {
     if (!workspace) 
       return res.status(404).json({ message: 'Workspace not found' });
 
-    if (String(workspace.owner) !== String(userId)) 
-      return res.status(403).json({ message: 'Only owner can delete workspace' });
+    // Check if user is owner (owner cannot leave, must delete)
+    if (String(workspace.owner) === String(userId)) 
+      return res.status(403).json({ message: 'Owner cannot leave workspace. Delete it instead.' });
 
-    // detach boards from this workspace (set workspace to null)
-  await Board.updateMany({ workspace: id }, { $set: { workspace: null, updatedAt: new Date() } });
+    // Check if user is member
+    const isMember = (workspace.members || []).some(m => String(m) === String(userId));
+    if (!isMember) 
+      return res.status(404).json({ message: 'You are not a member of this workspace' });
 
-    await Workspace.findByIdAndDelete(id);
+    // Remove user from members
+    await Workspace.findByIdAndUpdate(id, { 
+      $pull: { members: userId } 
+    });
 
-    return res.status(204).send();
+    // Notify the workspace owner
+    const leavingUser = await User.findById(userId).select('displayName username').lean();
+    const leavingName = leavingUser ? (leavingUser.displayName || leavingUser.username) : 'A member';
+    await createNotification({
+      recipient: String(workspace.owner),
+      sender: String(userId),
+      type: 'workspace_remove',
+      message: leavingName,
+      relatedWorkspace: String(workspace._id),
+    });
+
+    return res.status(200).json({ message: 'Left workspace successfully' });
   } catch (error) {
-    console.error('deleteWorkspace error', error);
-    return res.status(500).json({ message: 'Server error' });
-  }
-};
-
-// Dev-only: migrate/fix boards that miss workspace or members
-export const migrateFixBoards = async (req: Request, res: Response) => {
-  try {
-    // safety: only allow in non-production
-    if ((process.env.NODE_ENV || 'development') === 'production') {
-      return res.status(403).json({ message: 'Forbidden in production' });
-    }
-
-    // find boards missing workspace
-    const boardsMissingWorkspace = await Board.find({ $or: [{ workspace: { $exists: false } }, { workspace: null }] });
-    if (!boardsMissingWorkspace.length) {
-      return res.status(200).json({ message: 'No boards missing workspace', modifiedCount: 0 });
-    }
-
-    // group board ids by owner
-    const byOwner: Record<string, string[]> = {};
-    for (const b of boardsMissingWorkspace) {
-      const ownerId = String((b.owner || '').toString());
-      if (!byOwner[ownerId]) byOwner[ownerId] = [];
-      byOwner[ownerId].push(String(b._id));
-    }
-
-    let totalUpdated = 0;
-    let totalMembersFixed = 0;
-
-    for (const ownerId of Object.keys(byOwner)) {
-      // try find an existing workspace for owner
-      let ws = await Workspace.findOne({ owner: ownerId });
-      if (!ws) {
-        ws = await Workspace.create({ name: `Default workspace for ${ownerId}`, owner: ownerId, members: [ownerId] });
-      }
-
-      // update boards for this owner that still lack workspace
-      const u = await Board.updateMany(
-        { owner: ownerId, $or: [{ workspace: { $exists: false } }, { workspace: null }] },
-        { $set: { workspace: ws._id, updatedAt: new Date() } }
-      );
-      const getModified = (r: { modifiedCount?: number; nModified?: number } | null | undefined) => {
-        if (!r) return 0;
-        if (typeof r.modifiedCount === 'number') return r.modifiedCount;
-        if (typeof r.nModified === 'number') return r.nModified;
-        return 0;
-      };
-      totalUpdated += getModified(u);
-
-      // ensure boards for this owner have members (add owner if members empty)
-      const m = await Board.updateMany(
-        { owner: ownerId, $or: [{ members: { $exists: false } }, { members: { $size: 0 } }] },
-        { $set: { members: [ownerId], updatedAt: new Date() } }
-      );
-      totalMembersFixed += getModified(m);
-    }
-
-    return res.status(200).json({ message: 'Migration finished', boardsAssigned: totalUpdated, membersFixed: totalMembersFixed });
-  } catch (error) {
-    console.error('migrateFixBoards error', error);
-    return res.status(500).json({ message: 'Server error' });
+    console.error('leaveWorkspace error', error);
+    return next(error);
   }
 };
 
@@ -212,5 +365,5 @@ export default {
   getWorkspaceById,
   updateWorkspace,
   deleteWorkspace,
-  migrateFixBoards,
+  leaveWorkspace,
 };

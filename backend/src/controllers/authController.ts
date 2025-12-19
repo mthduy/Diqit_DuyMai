@@ -1,6 +1,5 @@
 import bcrypt from 'bcrypt';
-import express from 'express';
-import type { Request, Response } from 'express';
+import type { Request, Response, NextFunction } from 'express';
 import User from '../models/User.js';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
@@ -9,7 +8,7 @@ import Session from '../models/Session.js';
 const ACCESS_TOKEN_TTL = '30m';
 const REFRESH_TOKEN_TTL = 14 * 24 * 60 * 60 * 1000;
 
-export const register = async (req: Request, res: Response) => {
+export const register = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { username, password, email, firstName, lastName } = req.body;
 
@@ -42,12 +41,12 @@ export const register = async (req: Request, res: Response) => {
     return res.status(201).json({ message: 'Registration successful!' });
   } catch (error) {
     console.log('Error in register:', error);
-    return res.status(500).json({ message: 'Server error, please try again later!' });
+    return next(error);
   }
 };
 
 
-export const login = async (req: Request, res: Response) => {
+export const login = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { username, password } = req.body;
     if (!username || !password) {
@@ -93,23 +92,21 @@ export const login = async (req: Request, res: Response) => {
     });
   } catch (error) {
     console.log('Error in login:', error);
-    return res
-      .status(500)
-      .json({ message: 'Server error, please try again later!' });
+    return next(error);
   }
 };
 
-export const logout = async (req: Request, res: Response) => {
+export const logout = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const token = req.cookies?.refreshToken;
     if (!token) {
       return res.status(400).json({ message: 'Token not found!' });
     }
 
-    // Xoá refresh token trong DB
+    //Delete refresh token from database
     await Session.deleteOne({ refreshToken: token });
 
-    // Xoá cookie phía client
+    //Delete cookie on client side
     res.clearCookie('refreshToken', {
       httpOnly: true,
       secure: true,
@@ -119,12 +116,12 @@ export const logout = async (req: Request, res: Response) => {
     return res.sendStatus(204);
   } catch (error) {
     console.error('Error in logout:', error);
-    return res.status(500).json({ message: 'Server error, please try again later!' });
+    return next(error);
   }
 };
 
 
-export const refreshToken = async (req: Request, res: Response) => {
+export const refreshToken = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const token = req.cookies?.refreshToken;
     if (!token) {
@@ -150,6 +147,6 @@ export const refreshToken = async (req: Request, res: Response) => {
     return res.status(200).json({ accessToken });
   } catch (error) {
     console.error('Error in refreshToken:', error);
-    return res.status(500).json({ message: 'Server error!' });
+    return next(error);
   }
 };
